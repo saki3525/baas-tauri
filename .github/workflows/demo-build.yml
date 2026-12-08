@@ -1,0 +1,73 @@
+name: Demo Build (combined PR 179+180)
+
+# Builds the desktop app for windows-msvc on this demo branch and uploads
+# the release executable as an artifact. Demo-only workflow; not part of the
+# release pipeline.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - demo/combine-179-180
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: 0
+  RUST_BACKTRACE: short
+
+jobs:
+  windows-msvc:
+    name: Windows MSVC release build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust build environment
+        uses: ./.github/actions/setup-tauri-build-env
+        with:
+          target: x86_64-pc-windows-msvc
+          download-fonts: "false"
+          install-frontend: "false"
+          cache-variant: release
+          save-cache: "false"
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+
+      - name: Install frontend dependencies
+        shell: bash
+        run: bun install
+
+      - name: Build frontend
+        shell: bash
+        run: bun run build:tauri
+
+      - name: Build app (release)
+        shell: bash
+        run: cargo build -p baas-tauri --bins --release --locked --target x86_64-pc-windows-msvc
+
+      - name: Collect artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path demo-artifact | Out-Null
+          Copy-Item "target/x86_64-pc-windows-msvc/release/baas-tauri.exe" demo-artifact/
+          $loader = Get-ChildItem "target/x86_64-pc-windows-msvc/release/build" -Recurse -Filter "WebView2Loader.dll" |
+            Where-Object { $_.FullName -match "webview2-com-sys" -and $_.FullName -match "\\x64\\" } |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if ($loader) { Copy-Item $loader.FullName demo-artifact/WebView2Loader.dll }
+          Get-ChildItem demo-artifact | Format-Table Name, Length
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: baas-tauri-demo-windows-msvc
+          path: demo-artifact
+          if-no-files-found: error
